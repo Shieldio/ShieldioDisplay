@@ -1,0 +1,22 @@
+name: RC1 renderer tests
+on:
+  push:
+    branches: [v0.4.0-rc1]
+  pull_request:
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++11 -Wall -Wextra -fsanitize=address,undefined -I tests/mock -I src tests/buffered.cpp -o /tmp/buffered && /tmp/buffered
+  avr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - run: arduino-cli core update-index && arduino-cli core install arduino:avr
+      - run: |
+          for mode in 0 1 2 3 4; do
+            sed -i "s/^#define MODE .*/#define MODE $mode/" examples/OLEDBenchmark/OLEDBenchmark.ino
+            arduino-cli compile --fqbn arduino:avr:nano --library "$PWD" examples/OLEDBenchmark || exit 1
+          done

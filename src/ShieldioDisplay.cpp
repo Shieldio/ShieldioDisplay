@@ -5,19 +5,23 @@
 
 ShieldioDisplay::ShieldioDisplay(uint8_t address) : address_(address), invalid_(true), canvas_(nullptr) {
   memset(cells_, ' ', sizeof(cells_));
-  memset(shown_, ' ', sizeof(shown_));
+  memset(dirtyCells_, 0, sizeof(dirtyCells_));
 }
 
-void ShieldioDisplay::command(uint8_t value) {
+bool ShieldioDisplay::command(uint8_t value) {
   Wire.beginTransmission(address_);
   Wire.write((uint8_t)0x00);
   Wire.write(value);
-  Wire.endTransmission();
+  return Wire.endTransmission() == 0;
 }
 
 void ShieldioDisplay::begin() {
   Wire.begin();
   Wire.setClock(400000UL);
+#if defined(WIRE_HAS_TIMEOUT)
+  // AVR Wire otherwise waits indefinitely for a stuck I2C bus.
+  Wire.setWireTimeout(25000UL, true);
+#endif
   delay(30);
   const uint8_t init[] = {
     0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40,
@@ -35,9 +39,9 @@ void ShieldioDisplay::begin() {
   render();
 }
 
-void ShieldioDisplay::window(uint8_t start, uint8_t end, uint8_t page) {
-  command(0x21); command(start); command(end);
-  command(0x22); command(page); command(page);
+bool ShieldioDisplay::window(uint8_t start, uint8_t end, uint8_t page) {
+  return command(0x21) && command(start) && command(end) &&
+         command(0x22) && command(page) && command(page);
 }
 
 void ShieldioDisplay::glyph(uint8_t code) {
@@ -53,10 +57,25 @@ void ShieldioDisplay::glyph(uint8_t code) {
 }
 
 void ShieldioDisplay::clear() {
-  memset(cells_, ' ', sizeof(cells_));
+  for (uint8_t row = 0; row < 8; ++row) {
+    for (uint8_t col = 0; col < 16; ++col) {
+      uint8_t pos = row * 16 + col;
+      if (cells_[pos] != ' ') {
+        cells_[pos] = ' ';
+        dirtyCells_[row] |= (uint16_t)1 << col;
+      }
+    }
+  }
   if (canvas_) {
-    for (int16_t y = 0; y < 64; ++y)
-      for (int16_t x = 0; x < 128; ++x) setPixel(x, y, false);
+    for (uint8_t page = 0; page < 8; ++page) {
+      for (uint8_t x = 0; x < 128; ++x) {
+        uint16_t pos = (uint16_t)page * 128 + x;
+        if (!canvas_[pos]) continue;
+        canvas_[pos] = 0;
+        if (x < dirtyStart_[page]) dirtyStart_[page] = x;
+        if (x > dirtyEnd_[page]) dirtyEnd_[page] = x;
+      }
+    }
   }
 }
 
@@ -82,7 +101,10 @@ void ShieldioDisplay::text(uint8_t col, uint8_t row, const char* value) {
   if (!value || row >= 8 || col >= 16) return;
   while (*value && col < 16) {
     uint8_t code = (uint8_t)*value++;
-    cells_[row * 16 + col] = code;
+    if (cells_[row * 16 + col] != (char)code) {
+      cells_[row * 16 + col] = (char)code;
+      dirtyCells_[row] |= (uint16_t)1 << col;
+    }
     if (canvas_) {
       if (code < 32 || code > 126) code = '?';
       for (uint8_t y = 0; y < 8; ++y) {
@@ -98,14 +120,15 @@ void ShieldioDisplay::render() {
   if (canvas_) {
     for (uint8_t page = 0; page < 8; ++page) {
       if (dirtyStart_[page] > dirtyEnd_[page]) continue;
-      window(dirtyStart_[page], dirtyEnd_[page], page);
+      if (!window(dirtyStart_[page], dirtyEnd_[page], page)) return;
       uint16_t x = dirtyStart_[page];
       while (x <= dirtyEnd_[page]) {
         Wire.beginTransmission(address_);
         Wire.write((uint8_t)0x40);
         for (uint8_t n = 0; n < 24 && x <= dirtyEnd_[page]; ++n, ++x)
           Wire.write(canvas_[(uint16_t)page * 128 + x]);
-        Wire.endTransmission();
+        // Keep the entire dirty interval for retry after a failed transfer.
+        if (Wire.endTransmission() != 0) return;
       }
       dirtyStart_[page] = 128;
       dirtyEnd_[page] = 0;
@@ -116,21 +139,22 @@ void ShieldioDisplay::render() {
   for (uint8_t row = 0; row < 8; ++row) {
     uint8_t x = 0;
     while (x < 16) {
-      if (!invalid_ && cells_[row * 16 + x] == shown_[row * 16 + x]) { ++x; continue; }
+      if (!invalid_ && !(dirtyCells_[row] & ((uint16_t)1 << x))) { ++x; continue; }
       const uint8_t start = x;
-      while (x < 16 && (invalid_ || cells_[row * 16 + x] != shown_[row * 16 + x])) ++x;
-      window(start * 8, x * 8 - 1, row);
+      while (x < 16 && (invalid_ || (dirtyCells_[row] & ((uint16_t)1 << x)))) ++x;
+      if (!window(start * 8, x * 8 - 1, row)) return;
       for (uint8_t col = start; col < x;) {
         Wire.beginTransmission(address_);
         Wire.write((uint8_t)0x40);
         for (uint8_t n = 0; n < 3 && col < x; ++n, ++col) {
           const uint8_t pos = row * 16 + col;
           glyph((uint8_t)cells_[pos]);
-          shown_[pos] = cells_[pos];
+
         }
-        Wire.endTransmission();
+        if (Wire.endTransmission() != 0) return;
       }
     }
+    dirtyCells_[row] = 0;
   }
   invalid_ = false;
 }

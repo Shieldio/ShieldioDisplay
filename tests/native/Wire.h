@@ -10,7 +10,7 @@ struct FakeWire {
   void setClock(unsigned long) {}
   void beginTransmission(uint8_t) {tx.clear();}
   void write(uint8_t v) {tx.push_back(v);}
-  void endTransmission() {
+  uint8_t endTransmission() {
     if(tx[0]==0x00) {
       int v=tx[1];
       if(cmd) {
@@ -21,6 +21,7 @@ struct FakeWire {
     } else if(tx[0]==0x40) {
       for(size_t i=1;i<tx.size();++i){ram.at(page*128+x)=tx[i];++dataBytes;if(++x>end)x=start;}
     }
+    return 0;
   }
 };
 extern FakeWire Wire;

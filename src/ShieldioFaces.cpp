@@ -91,12 +91,13 @@ void ShieldioDisplay::face(Animal animal, Mood mood, bool blink) {
       dirtyStart_[frame.page] = 0;
       dirtyEnd_[frame.page] = 127;
     } else {
-      window(0, 127, frame.page);
+      invalid_ = true;
+      if (!window(0, 127, frame.page)) return;
       for (uint8_t x = 0; x < 128;) {
         Wire.beginTransmission(address_);
         Wire.write((uint8_t)0x40);
         for (uint8_t n = 0; n < 24 && x < 128; ++n, ++x) Wire.write(frame.bytes[x]);
-        Wire.endTransmission();
+        if (Wire.endTransmission() != 0) return;
       }
     }
   }

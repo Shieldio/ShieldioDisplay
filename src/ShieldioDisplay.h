@@ -22,7 +22,7 @@ public:
 private:
   uint8_t address_;
   char cells_[128];
-  char shown_[128];
+  uint16_t dirtyCells_[8];
   bool invalid_;
 protected:
   // The caller owns the optional 1024-byte canvas; text-only programs keep the small buffers.
@@ -31,8 +31,8 @@ protected:
   uint8_t* canvas_;
   uint8_t dirtyStart_[8], dirtyEnd_[8];
 private:
-  void command(uint8_t value);
-  void window(uint8_t start, uint8_t end, uint8_t page);
+  bool command(uint8_t value);
+  bool window(uint8_t start, uint8_t end, uint8_t page);
   void glyph(uint8_t code);
 };
 
